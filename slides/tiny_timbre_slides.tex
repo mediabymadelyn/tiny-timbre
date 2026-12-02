@@ -1,0 +1,435 @@
+% tiny-timbre — COMP 395 final presentation (rough draft)
+% Compile:  tectonic slides/tiny_timbre_slides.tex   (or pdflatex/xelatex, or upload to Overleaf)
+% Figures are read from ../report/figures/
+\documentclass[aspectratio=169,11pt]{beamer}
+
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes.geometric,fit}
+\graphicspath{{../report/figures/}}
+
+% ---------- look ----------
+\usetheme{default}
+\setbeamertemplate{navigation symbols}{}
+\definecolor{ink}{HTML}{1F2430}
+\definecolor{accent}{HTML}{2B6CB0}
+\definecolor{flat}{HTML}{2B6CB0}
+\definecolor{gcn}{HTML}{C05621}
+\definecolor{muted}{HTML}{6B7280}
+\definecolor{soft}{HTML}{EEF2F7}
+\setbeamercolor{frametitle}{fg=ink}
+\setbeamercolor{title}{fg=ink}
+\setbeamercolor{structure}{fg=accent}
+\setbeamercolor{normal text}{fg=ink}
+\setbeamerfont{frametitle}{size=\Large,series=\bfseries}
+\setbeamertemplate{itemize items}[circle]
+\setbeamertemplate{footline}{%
+  \hfill{\color{muted}\scriptsize\insertframenumber\,/\,\inserttotalframenumber}\hspace{1em}\vspace{0.6em}}
+% who presents each slide (top-right tag)
+\newcommand{\who}[1]{\begin{tikzpicture}[remember picture,overlay]
+  \node[anchor=north east,fill=soft,text=muted,font=\scriptsize,rounded corners=2pt,inner sep=3pt]
+  at ([xshift=-0.4cm,yshift=-0.35cm]current page.north east) {#1};\end{tikzpicture}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\Ahat}{\hat{A}}
+
+\title{tiny-timbre: does a genre graph help a CNN tag music?}
+\subtitle{Multi-label genre tagging on FMA-medium with a flat head vs.\ a GCN head}
+\author{Maddi Smith \and Miranda Samayoa-Cobon \and Ayesha Dadabhoy}
+\institute{COMP 395 Deep Learning --- Final Project}
+\date{November 30, 2026}
+
+\begin{document}
+
+% =====================================================================
+\begin{frame}
+  \titlepage
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Question and task}
+\who{Maddi}
+\begin{columns}[T]
+\column{0.56\textwidth}
+\textbf{Task:} multi-label \emph{classification}. Input: a 30\,s music clip. Output: every genre
+tag it has (out of $C=97$).
+\begin{itemize}
+  \item Data: FMA-medium, 25{,}000 clips; tags chosen by the artists
+  \item 15 top-level genres + 82 fine-grained subgenres, in a tree\\
+        {\small\color{muted}(e.g.\ Punk $\to$ Rock)}
+  \item 51 of 97 genres are \textbf{rare} ($<200$ training songs)
+  \item Split by artist: 19{,}909 / 2{,}504 / 2{,}572
+\end{itemize}
+\vspace{0.4em}
+\textbf{Question:} does passing information along the genre tree (a GCN head) beat an identical
+flat head, especially for rare and fine-grained genres?
+
+\column{0.42\textwidth}
+\centering
+\begin{tikzpicture}[font=\small,
+  g/.style={draw=accent,rounded corners=2pt,inner sep=3pt,fill=soft},
+  edge/.style={-,muted,thick}]
+  \node[g] (rock) at (0,0) {Rock};
+  \node[g] (punk) at (-1.0,-1.2) {Punk};
+  \node[g] (indie) at (1.0,-1.2) {Indie-Rock};
+  \node[g] (elec) at (3.4,0) {Electronic};
+  \node[g] (techno) at (3.4,-1.2) {Techno};
+  \draw[edge] (rock)--(punk); \draw[edge] (rock)--(indie); \draw[edge] (elec)--(techno);
+  \node[text width=5.2cm,align=center,font=\footnotesize,color=muted] at (1.2,-2.5)
+    {one song can be Rock \emph{and} Punk \emph{and} Electronic\\$\Rightarrow$ $\bm{y}\in\{0,1\}^{97}$, ancestors always included};
+\end{tikzpicture}
+\end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{From MP3 to tensor}
+\who{Maddi}
+\centering
+\begin{tikzpicture}[font=\footnotesize, node distance=0.45cm,
+  box/.style={draw=accent,fill=soft,rounded corners=2pt,align=center,minimum height=1.0cm,text width=2.25cm},
+  arr/.style={-{Stealth[length=2mm]},thick,muted}]
+  \node[box] (mp3) {MP3, 30\,s};
+  \node[box,right=of mp3] (wav) {mono, 22{,}050\,Hz\\pad/crop to 30\,s};
+  \node[box,right=of wav] (stft) {STFT\\$N{=}2048$, hop 512};
+  \node[box,right=of stft] (mel) {128 mel bands\\power $\to$ dB};
+  \node[box,right=of mel] (mm) {float16 memmap\\$25000{\times}128{\times}1292$};
+  \foreach \a/\b in {mp3/wav,wav/stft,stft/mel,mel/mm} \draw[arr] (\a)--(\b);
+\end{tikzpicture}
+
+\vspace{0.6em}
+\begin{columns}[T]
+\column{0.55\textwidth}
+\small
+\[ X(m,k)=\sum_{n=0}^{N-1} s[n+mH]\,w[n]\,e^{-2\pi i kn/N} \]
+\[ M = F\,|X|^2,\qquad F\in\R^{128\times 1025}\ \text{(mel filterbank)} \]
+\[ S=\max\!\Big(10\log_{10}\tfrac{M}{\max M},\,-80\Big)\in[-80,0]\ \text{dB} \]
+\[ \tilde S = (S+40)/40 \in[-1,1]\quad\text{(model input)} \]
+
+\column{0.43\textwidth}
+\footnotesize
+\begin{itemize}
+  \item Done \textbf{once} with librosa, cached (8.27\,GB) so training never decodes MP3s
+  \item $1 + \lfloor 661{,}500/512\rfloor = 1292$ time frames
+  \item Treated as a 1-channel image: $1\times128\times T$
+  \item Labels: $\bm{Y}\in\{0,1\}^{N\times97}$ from \texttt{genres\_all}; tags never enter the input; 15 undecodable clips dropped
+\end{itemize}
+\end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Batching and variable length}
+\who{Miranda}
+\begin{columns}[T]
+\column{0.52\textwidth}
+\begin{itemize}
+  \item PyTorch \texttt{Dataset} reads rows lazily from the memmap; \texttt{DataLoader}, batch size 32
+  \item \textbf{Training:} random 10\,s crop (431 frames) per clip, shuffled every epoch\\
+        $\Rightarrow$ batch $\in\R^{32\times1\times128\times431}$, labels $\in\{0,1\}^{32\times97}$
+  \item \textbf{Validation/test:} full 30\,s clip, fixed order\\
+        $\Rightarrow$ batch $\in\R^{32\times1\times128\times1292}$
+  \item Every clip is padded/cropped to exactly 30\,s at caching, so a batch always stacks
+\end{itemize}
+
+\column{0.45\textwidth}
+\textbf{Why crops work at different lengths}
+\begin{itemize}
+  \item Random crops = cheap data augmentation, $3\times$ less compute per step
+  \item The encoder ends in \textbf{global average pooling}:
+  \[ x_c=\frac{1}{H'T'}\sum_{h,t} h_{c,h,t} \]
+  so its output is 256 numbers for \emph{any} $T$ --- train on 10\,s, test on 30\,s
+\end{itemize}
+\end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Architecture: CNN encoder + swappable head}
+\who{Maddi}
+\centering
+\begin{tikzpicture}[font=\scriptsize, node distance=0.28cm,
+  blk/.style={draw=accent,fill=soft,rounded corners=2pt,align=center,minimum height=1.05cm,text width=1.3cm,inner sep=2pt},
+  hd/.style={draw,rounded corners=2pt,align=center,minimum height=0.8cm,text width=1.9cm,inner sep=2pt},
+  arr/.style={-{Stealth[length=1.8mm]},thick,muted}]
+  \node[blk] (in) {input\\$1{\times}128{\times}431$};
+  \node[blk,right=of in] (b1) {block 1\\$32{\times}64{\times}215$};
+  \node[blk,right=of b1] (b2) {block 2\\$64{\times}32{\times}107$};
+  \node[blk,right=of b2] (b3) {block 3\\$128{\times}16{\times}53$};
+  \node[blk,right=of b3] (b4) {block 4\\$256{\times}8{\times}26$};
+  \node[blk,right=of b4] (gap) {avg pool\\$\bm{x}\in\R^{256}$};
+  \node[hd,draw=flat,right=0.45cm of gap,yshift=0.55cm] (flat) {\textbf{flat head}\\Linear $256{\to}97$};
+  \node[hd,draw=gcn,right=0.45cm of gap,yshift=-0.55cm] (gcnh) {\textbf{GCN head}\\genre tree};
+  \foreach \a/\b in {in/b1,b1/b2,b2/b3,b3/b4,b4/gap} \draw[arr] (\a)--(\b);
+  \draw[arr] (gap.east)--(flat.west); \draw[arr] (gap.east)--(gcnh.west);
+  \node[fit=(b1)(b4),draw=muted,dashed,rounded corners=3pt,inner sep=4pt,
+        label={[font=\scriptsize,color=muted]above:encoder (388{,}800 params, trained from scratch)}] {};
+\end{tikzpicture}
+
+\vspace{0.5em}
+\begin{columns}[T]
+\column{0.5\textwidth}
+\small
+\textbf{One block} ($\ell=1..4$; channels 32, 64, 128, 256):
+\[ h^{(\ell)}=\mathrm{MaxPool}_{2\times2}\big(\mathrm{ReLU}(\mathrm{BN}(K^{(\ell)} * h^{(\ell-1)} + b))\big) \]
+\[ \mathrm{BN}(u)=\gamma\,\frac{u-\mu_B}{\sqrt{\sigma_B^2+\epsilon}}+\beta \]
+3$\times$3 kernels, padding 1. Each pool halves frequency and time.
+
+\column{0.48\textwidth}
+\small
+\begin{itemize}
+  \item \textbf{Output:} 97 logits $\bm z$; $\hat p_c=\sigma(z_c)$ is an independent probability per genre
+  \item \textbf{Init:} no pretrained backbone. Conv/Linear: PyTorch default (Kaiming-uniform); BN $\gamma{=}1,\beta{=}0$; GCN weights Xavier/Glorot, biases 0
+  \item Small on purpose: $\sim$20k clips, free Colab T4
+\end{itemize}
+\end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{The two heads (the only thing that changes)}
+\who{Ayesha}
+\begin{columns}[T]
+\column{0.40\textwidth}
+\textcolor{flat}{\textbf{Flat head}} (control)
+\[ \bm z = W\bm x + \bm b,\quad W\in\R^{97\times256} \]
+\small Each genre has its own independent detector $\bm w_c$. 24{,}929 params.
+
+\vspace{0.8em}
+\normalsize\textbf{Graph} (Miranda, \texttt{graph.py})
+\small
+\[ A_{ij}=1 \text{ if } i \text{ is the parent of } j \text{ (symmetric)} \]
+\[ \Ahat = \tilde D^{-1/2}(A+I)\tilde D^{-1/2} \]
+E2 adds co-occurrence edges: $P(j\mid i)\ge0.4$ on training tags.
+
+\column{0.58\textwidth}
+\textcolor{gcn}{\textbf{GCN head}} (Kipf \& Welling, from scratch)
+\[ H^{(0)}=I_{97}\quad\text{(one-hot: no pretrained genre features)} \]
+\[ H^{(l+1)}=\mathrm{ReLU}\big(\Ahat\,H^{(l)}W^{(l)}+\bm b^{(l)}\big) \]
+\vspace{-0.6em}{\centering\scriptsize\color{muted}(no ReLU after the last layer)\par}
+\[ \bm z = H^{(L)}\bm x,\qquad H^{(L)}\in\R^{97\times256} \]
+\small
+\begin{itemize}
+  \item Row $c$ of $H^{(L)}$ is genre $c$'s detector, \emph{built from its neighbours'}
+  \item Widths $97\to512\to256$: 181{,}504 params (1 layer: 25{,}088; 3 layers: 444{,}160)
+  \item Checked against PyG \texttt{GCNConv} and with \texttt{gradcheck}
+\end{itemize}
+\end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Loss, training and metrics}
+\who{Maddi}
+\begin{columns}[T]
+\column{0.52\textwidth}
+\textbf{Loss:} binary cross-entropy over all genres
+{\small\[ \mathcal L=-\frac{1}{BC}\sum_{b=1}^{B}\sum_{c=1}^{C}\Big[y_{bc}\log\sigma(z_{bc})+(1-y_{bc})\log\big(1-\sigma(z_{bc})\big)\Big] \]}
+{\centering\footnotesize $\sigma(z)=1/(1+e^{-z})$\par}
+\small
+Sigmoid, not softmax: genres are not mutually exclusive, so each tag is its own yes/no.
+(\texttt{BCEWithLogitsLoss}: numerically stable.)
+
+\vspace{0.5em}
+\normalsize\textbf{Optimiser:} Adam, lr $10^{-3}$, 20 epochs, batch 32; keep the epoch with best
+validation macro mAP.
+
+\column{0.46\textwidth}
+\textbf{Main metric:} macro mAP
+\[ \mathrm{AP}_c=\sum_k (R_k-R_{k-1})\,P_k \]
+\[ \text{macro mAP}=\frac1C\sum_{c=1}^{C} \mathrm{AP}_c \]
+\footnotesize
+\begin{itemize}
+  \item Ranking-based, no threshold; every genre counts equally, so rare genres matter
+  \item Accuracy would be $\sim$99\% by predicting ``no'' everywhere
+  \item Also: micro-F1 (threshold 0.5), hierarchy-violation rate (child predicted without parent)
+\end{itemize}
+\end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Experimental conditions (predictions committed first)}
+\who{Miranda}
+\footnotesize
+\begin{tabular}{@{}llll@{}}
+\toprule
+ & Comparison & Only thing that changes & Runs \\
+\midrule
+E0 & logistic regression (\texttt{features.csv}) vs.\ CNN + flat & model family & 2 \\
+E1 & CNN + flat vs.\ CNN + GCN (tree) & head & 3 seeds each \\
+E2 & GCN tree vs.\ tree + co-occurrence edges & graph $\Ahat$ & 1 \\
+E3 & GCN with 1 / 2 / 3 layers & depth & 3 \\
+E4 & nearest-neighbour recommendations & which song vector & reuses E0/E1 \\
+\bottomrule
+\end{tabular}
+
+\vspace{0.8em}
+\begin{columns}[T]
+\column{0.5\textwidth}
+\small
+\textbf{Classical baseline (E0, Ayesha):} one-vs-rest logistic regression on 518 standardised
+hand-made audio features (MFCC, chroma, spectral\ldots)
+\[ \hat p_c=\sigma(\bm w_c^\top\tilde{\bm f}+b_c),\ \ \min\ \mathrm{BCE}+\tfrac{1}{2C_{\text{reg}}}\|\bm w_c\|^2 \]
+$C_{\text{reg}}=0.003$ chosen on validation. Linear on fixed tabular features = the honest
+``no deep learning'' reference.
+
+\column{0.48\textwidth}
+\small
+\textbf{Held fixed:} split, epochs, optimiser, crops, seeds.\\[0.4em]
+\textbf{Tracking:} Weights \& Biases --- train loss, validation mAP and per-layer gradient norms
+every epoch, 11 runs.\\[0.4em]
+\textbf{Rigor:} each member's prediction committed to \texttt{HYPOTHESES.md} \emph{before} the
+run (git timestamp is the proof).
+\end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Results: the CNN beats features, the GCN loses to flat}
+\who{Ayesha}
+\begin{columns}[T]
+\column{0.50\textwidth}
+\small
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Test macro mAP & all & rare & fine \\
+\midrule
+LogReg (E0) & 0.164 & 0.074 & 0.113 \\
+\textcolor{flat}{CNN + flat} (3 seeds) & \textbf{0.207} & \textbf{0.112} & \textbf{0.156} \\
+\textcolor{gcn}{CNN + GCN} (3 seeds) & 0.187 & 0.087 & 0.132 \\
+\midrule
+E2: + co-occurrence & 0.185 & 0.081 & 0.132 \\
+E3: GCN 1 layer & 0.196 & 0.098 & 0.144 \\
+E3: GCN 3 layers & 0.188 & 0.082 & 0.134 \\
+\bottomrule
+\end{tabular}
+
+\vspace{0.2em}
+\footnotesize
+\begin{itemize}
+  \item E0: CNN $+4.3$ points, better on every metric
+  \item E1: GCN $-2.0$ overall, $-2.5$ on rare; top-level tie ($0.481$ vs $0.477$). Every flat seed beats every GCN seed ($\pm0.002$ / $\pm0.004$)
+  \item E2: extra edges change nothing ($\le0.3$)
+\end{itemize}
+
+\column{0.48\textwidth}
+\centering
+\includegraphics[width=\linewidth]{ap_difference_vs_training_tracks.png}\\
+{\scriptsize\color{muted}GCN $-$ flat AP per genre vs.\ training songs. GCN wins 25/97 genres (Classical $+9.2$).}
+\end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Why the GCN loses: over-smoothing}
+\who{Maddi}
+\begin{columns}[T]
+\column{0.50\textwidth}
+\centering
+\includegraphics[width=\linewidth]{oversmoothing.png}
+
+\column{0.48\textwidth}
+\small
+Sibling genres end up with near-identical detectors (mean $\cos(\bm h_i,\bm h_j)$, 317 sibling pairs):
+
+\vspace{0.2em}
+{\footnotesize
+\begin{tabular}{@{}lcc@{}}
+\toprule
+ & sibling cos & mAP \\
+\midrule
+Flat (3 seeds) & 0.37--0.39 & 0.207 \\
+GCN, 2 layers (3 seeds) & 0.81--0.82 & 0.187 \\
+\midrule
+\multicolumn{3}{@{}l}{\emph{E3 depth, seed 0 only:}} \\
+GCN, 1 layer & 0.67 & 0.196 \\
+GCN, 2 layers & 0.82 & 0.185 \\
+GCN, 3 layers & 0.81 & 0.188 \\
+\bottomrule
+\end{tabular}}
+
+\vspace{0.2em}
+\footnotesize
+\begin{itemize}
+  \item $\Ahat$ averages each genre with its neighbours; more layers $\Rightarrow$ more averaging
+  \item Gradients: GCN siblings get almost the same update (cos 0.94 vs.\ 0.64--0.78 flat)
+  \item The hard part is telling subgenres \emph{apart}; smoothing works against it
+\end{itemize}
+\end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Using the song vectors: recommendations and tag audit}
+\who{Miranda}
+\begin{columns}[T]
+\column{0.50\textwidth}
+\textbf{E4: nearest neighbours} (cosine on $\bm x\in\R^{256}$)\\
+\small query = test song; candidates = train + val (no shared artists)
+\[ \text{overlap@10}=\frac1{10}\sum_{r=1}^{10}\frac{|G_q\cap G_r|}{|G_q\cup G_r|} \]
+\begin{tabular}{@{}lccc@{}}
+\toprule
+ & all & rare & fine \\
+\midrule
+\textcolor{flat}{Flat} & \textbf{0.307} & \textbf{0.180} & \textbf{0.287} \\
+\textcolor{gcn}{GCN} & 0.301 & 0.170 & 0.280 \\
+\texttt{features.csv} & 0.230 & 0.132 & 0.220 \\
+Random & 0.067 & 0.039 & 0.072 \\
+\bottomrule
+\end{tabular}
+
+\column{0.48\textwidth}
+\textbf{Metadata audit:} 30 most confident model--tag disagreements (\texttt{e0\_cnn\_flat}), listened to and labelled by hand
+\begin{itemize}
+  \item 8 model errors $\cdot$ 10 debatable tags $\cdot$ 12 likely wrong tags
+  \item All 30 = tags the model gave $\approx0$ probability
+  \item 20 of 30 rows from just two artists $\Rightarrow$ says more about those artists' tags than FMA overall
+  \item One labeller, so the split is rough
+\end{itemize}
+\end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{What did the CNN learn? (exploratory, suggested in class)}
+\who{Maddi}
+\small
+\begin{columns}[T]
+\column{0.48\textwidth}
+\textbf{Linear probe:} ridge regression $\bm x\to$ \texttt{features.csv}, $R^2$ on test.
+Timbre (MFCC, spectral) 0.56--0.70; noisiness 0.55; loudness 0.33; harmony (chroma, tonnetz)
+0.11--0.48; random vectors $\approx0$.
+$\Rightarrow$ the vector holds \emph{texture} more than \emph{harmony}.
+\column{0.50\textwidth}
+\textbf{Occlusion:} silence one of 8 mel bands ($-80$\,dB), 30 test songs per genre:
+$\Delta=\overline{p}_{\text{full}}-\overline{p}_{\text{masked}}$ (true-genre confidence, points).
+Rock uses all bands up to $\sim$7\,kHz; Hip-Hop 419--812\,Hz; Classical low bands; Electronic no single band.
+\end{columns}
+\vspace{0.2em}
+\centering
+{\footnotesize\textcolor{flat}{\textbf{Left: flat head}} (\texttt{e0\_cnn\_flat})\quad$\cdot$\quad
+\textcolor{gcn}{\textbf{Right: GCN head}} (\texttt{e1\_gcn\_s0})\quad$\cdot$\quad both seed 0\par}
+\includegraphics[height=0.52\textheight]{occlusion_frequency.png}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Takeaways and limits}
+\who{all}
+\begin{columns}[T]
+\column{0.5\textwidth}
+\textbf{Answer to our question: no.}
+\begin{itemize}
+  \item A from-scratch CNN beats hand-made features (E0, E4)
+  \item The genre tree did \emph{not} help: GCN $-2$ points, worst on rare / fine-grained genres
+  \item Cause: over-smoothing makes sibling detectors near-identical (E3, gradients)
+  \item A null result, but predicted, measured and explained
+\end{itemize}
+
+\column{0.48\textwidth}
+\textbf{Limits / next steps}
+\begin{itemize}
+  \item E2/E3 one seed each (free GPU time)
+  \item Artist-chosen tags are noisy (audit)
+  \item Try: residual/skip GCN, learned edge weights, or tree only as a loss penalty
+\end{itemize}
+\vspace{0.6em}
+{\small\color{muted}Code, configs, W\&B links: \texttt{github.com/mediabymadelyn/tiny-timbre}}
+\end{columns}
+
+\vspace{1em}
+\centering\Large Questions?
+\end{frame}
+
+\end{document}

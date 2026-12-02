@@ -80,7 +80,7 @@ def results_table(names: list[str], results_dir, parents: dict, train_counts) ->
 
     Every run is scored with baseline.score, so the CNN and logistic regression are measured
     exactly the same way.
-    """
+    """ 
     rows = {}
     for name in names:
         d = load_scores(results_dir, name)
