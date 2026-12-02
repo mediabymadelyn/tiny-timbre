@@ -1,5 +1,7 @@
 # Raw MP3s, cached log-mels, teacher logits (see data/ in README)
 data/
+# ...but not the public demo site's data (docs/data/, built by scripts/build_static_demo.py)
+!docs/data/
 
 # Weights & Biases local run files
 wandb/
