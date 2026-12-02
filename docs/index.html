@@ -1,0 +1,471 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tiny-timbre recommendations</title>
+<meta name="description" content="Pick a song and compare its 10 nearest songs under a GCN model, a flat model and FMA's features.csv.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #ffffff;
+    --panel: #ffffff;
+    --panel-2: #f8fafc;
+    --border: #e2e8f0;
+    --text: #1e293b;
+    --muted: #64748b;
+    --accent: #ec4899;
+    --accent-soft: #fce7f3;
+    --accent-strong: #db2777;
+    --button: #f9a8d4;
+    --button-hover: #f472b6;
+    --button-text: #1e293b;
+    --row-hover: #fdf2f8;
+    --note-bg: #fdf2f8;
+    --note-border: #fbcfe8;
+    --shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+    --radius: 12px;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0b0f19;
+      --panel: #111827;
+      --panel-2: #1f2937;
+      --border: #374151;
+      --text: #e5e7eb;
+      --muted: #9ca3af;
+      --accent: #f472b6;
+      --accent-soft: #500724;
+      --accent-strong: #f9a8d4;
+      --button: #db2777;
+      --button-hover: #be185d;
+      --button-text: #ffffff;
+      --row-hover: #1f1320;
+      --note-bg: #2a1220;
+      --note-border: #831843;
+      --shadow: none;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0b0f19; --panel: #111827; --panel-2: #1f2937; --border: #374151; --text: #e5e7eb;
+    --muted: #9ca3af; --accent: #f472b6; --accent-soft: #500724; --accent-strong: #f9a8d4;
+    --button: #db2777; --button-hover: #be185d; --button-text: #ffffff; --row-hover: #1f1320;
+    --note-bg: #2a1220; --note-border: #831843; --shadow: none; color-scheme: dark;
+  }
+
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.55 Montserrat, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  main { max-width: 1400px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 1.75rem; margin: 0 0 8px; letter-spacing: -0.01em; }
+  h2 { font-size: 1.3rem; margin: 0 0 4px; }
+  h3 { font-size: 1.05rem; margin: 0 0 2px; }
+  p { margin: 0 0 8px; }
+  a { color: var(--accent-strong); }
+  strong { font-weight: 700; }
+  .muted { color: var(--muted); }
+
+  .panel {
+    background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+    box-shadow: var(--shadow); padding: 12px 14px;
+  }
+  .label {
+    display: inline-block; font-size: 0.78rem; font-weight: 600; color: var(--muted);
+    margin-bottom: 6px;
+  }
+  .note {
+    background: var(--note-bg); border: 1px solid var(--note-border); border-radius: var(--radius);
+    padding: 10px 14px; margin: 12px 0 16px; font-size: 0.92rem;
+  }
+  .stack { display: grid; gap: 14px; }
+
+  details.panel { padding: 0; }
+  details > summary {
+    cursor: pointer; padding: 12px 14px; font-weight: 600; list-style: none;
+    display: flex; justify-content: space-between; gap: 12px;
+  }
+  details > summary::-webkit-details-marker { display: none; }
+  details > summary::after { content: "▸"; color: var(--muted); transition: transform .15s; }
+  details[open] > summary::after { transform: rotate(90deg); }
+  details .body { padding: 0 14px 14px; overflow-x: auto; }
+
+  .controls { display: grid; grid-template-columns: 2fr 4fr auto; gap: 14px; align-items: end; }
+  .btn {
+    font: inherit; font-weight: 600; border: 0; border-radius: 10px; padding: 11px 18px;
+    background: var(--button); color: var(--button-text); cursor: pointer; white-space: nowrap;
+    min-height: 44px;
+  }
+  .btn:hover { background: var(--button-hover); }
+  .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* searchable dropdown */
+  .combo { position: relative; }
+  .combo input {
+    width: 100%; font: inherit; color: var(--text); background: var(--panel-2);
+    border: 1px solid var(--border); border-radius: 10px; padding: 10px 34px 10px 12px;
+    min-height: 44px;
+  }
+  .combo input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .combo::after {
+    content: "▾"; position: absolute; right: 12px; bottom: 12px; color: var(--muted);
+    pointer-events: none;
+  }
+  .combo ul {
+    position: absolute; z-index: 20; left: 0; right: 0; top: calc(100% + 4px); margin: 0;
+    padding: 4px; list-style: none; max-height: 320px; overflow-y: auto;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+  }
+  .combo li { padding: 7px 10px; border-radius: 6px; cursor: pointer; }
+  .combo li[aria-selected="true"], .combo li:hover { background: var(--accent-soft); }
+  .combo li.more { cursor: default; color: var(--muted); font-size: 0.85rem; background: none; }
+
+  .media { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); gap: 14px; }
+  audio { width: 100%; accent-color: var(--accent); }
+  .spec {
+    width: 100%; min-height: 96px; border-radius: 8px; background: var(--panel-2);
+    display: flex; align-items: center; justify-content: center; overflow: hidden;
+  }
+  .spec img { display: block; width: 100%; height: 128px; object-fit: fill; }
+  .placeholder { color: var(--muted); font-size: 0.88rem; padding: 12px; text-align: center; }
+
+  .columns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  .column h3 + p { margin-bottom: 8px; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { font-size: 0.75rem; text-transform: lowercase; color: var(--muted); font-weight: 600; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover, tbody tr:focus-visible { background: var(--row-hover); outline: none; }
+  tbody tr.playing { background: var(--accent-soft); }
+  td.rank { white-space: nowrap; color: var(--muted); }
+  .note-icon { color: var(--accent-strong); font-weight: 700; }
+  .overall td:first-child { font-weight: 600; }
+
+  footer { margin-top: 28px; font-size: 0.88rem; color: var(--muted); }
+  footer h2 { font-size: 1rem; color: var(--text); }
+  footer ul { margin: 6px 0 0; padding-left: 20px; }
+
+  @media (max-width: 1000px) {
+    .columns { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 720px) {
+    .controls { grid-template-columns: 1fr; }
+    .media { grid-template-columns: 1fr; }
+    h1 { font-size: 1.4rem; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>tiny-timbre: song recommendations</h1>
+    <p>Pick a <strong>test song</strong>. Each column lists the 10 training/validation songs whose
+      vectors are closest to it (cosine similarity): from the <strong>GCN</strong> model's encoder,
+      the <strong>flat</strong> model's encoder, and FMA's hand-made <strong>features.csv</strong>.
+      <strong>Bold</strong> genres are shared with the query. The score is genre overlap: 1 = exactly
+      the same genres, 0 = none in common. Click any recommendation marked
+      <span class="note-icon">♪</span> to hear it.</p>
+    <div class="note" role="note">
+      <strong>Limitation of this public version:</strong> audio and spectrograms are hosted only for
+      the <span id="clip-count">415</span> clips in the ★ tour: the 16 ★ songs (one per top-level
+      genre) and their recommendations. Every other song still shows its recommendations and scores,
+      but can't be played here. The full in-class demo streams any clip from the FMA dataset.
+      <a href="#about">More about this page</a>
+    </div>
+  </header>
+
+  <div class="stack">
+    <details class="panel" id="overall">
+      <summary>Across all test songs: mean genre overlap@10 per method (higher is better)</summary>
+      <div class="body"><table class="overall"><thead></thead><tbody></tbody></table></div>
+    </details>
+
+    <div class="controls">
+      <div>
+        <label class="label" for="genre-input">Filter by genre (number of test songs)</label>
+        <div class="combo" id="genre-combo"></div>
+      </div>
+      <div>
+        <label class="label" for="song-input" id="song-label">Test song</label>
+        <div class="combo" id="song-combo"></div>
+      </div>
+      <button class="btn" id="random" type="button">Random song</button>
+    </div>
+
+    <div id="query-info" aria-live="polite"></div>
+
+    <div class="media">
+      <div class="panel">
+        <span class="label">Listen</span>
+        <div id="query-audio"><div class="placeholder">Pick a song to listen.</div></div>
+      </div>
+      <div class="panel">
+        <span class="label">Log-mel spectrogram (what the CNN sees; time →, pitch ↑)</span>
+        <div class="spec" id="query-spec"><div class="placeholder">—</div></div>
+      </div>
+    </div>
+
+    <div class="columns" id="columns"></div>
+
+    <p id="now-info" aria-live="polite"><em>Click a recommendation to hear it.</em></p>
+    <div class="media">
+      <div class="panel">
+        <span class="label">Recommendation</span>
+        <div id="now-audio"><div class="placeholder">—</div></div>
+      </div>
+      <div class="panel">
+        <span class="label">Its spectrogram</span>
+        <div class="spec" id="now-spec"><div class="placeholder">—</div></div>
+      </div>
+    </div>
+  </div>
+
+  <footer id="about">
+    <h2>About this page</h2>
+    <ul>
+      <li><strong>Precomputed:</strong> this is a static version of the project's recommendation demo,
+        so it can be hosted on GitHub Pages without a server. Every test song's recommendations were
+        computed ahead of time with the same code and saved model embeddings as the in-class demo
+        (<code>src/tiny_timbre/demo.py</code>); the numbers are identical.</li>
+      <li><strong>Limitation:</strong> audio and spectrograms are included only for the ★ tour's clips
+        (<span class="clip-count">415</span> of them), re-encoded to smaller mono MP3s. Songs without a
+        <span class="note-icon">♪</span> show results only.</li>
+      <li><strong>Data:</strong> audio, titles and genres are from the
+        <a href="https://github.com/mdeff/fma">Free Music Archive dataset</a> (Defferrard et al., 2017).
+        Each track is Creative Commons licensed by its artist; the license is shown while it plays.</li>
+      <li><strong>Code:</strong> <a href="https://github.com/mediabymadelyn/tiny-timbre">github.com/mediabymadelyn/tiny-timbre</a>.
+        This page was built by Claude Code (AI) at the team's request, as a presentation aid; it is
+        not part of the graded method.</li>
+    </ul>
+  </footer>
+</main>
+
+<script>
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, props = {}, ...kids) => {
+    const n = document.createElement(tag);
+    for (const [k, v] of Object.entries(props)) {
+      if (k === "class") n.className = v;
+      else if (k === "text") n.textContent = v;
+      else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+      else n.setAttribute(k, v);
+    }
+    for (const kid of kids) if (kid != null) n.append(kid);
+    return n;
+  };
+
+  let D = null;             // demo.json
+  let queryRow = new Map(); // track id -> index in D.queries
+  let shown = {};           // method -> recommended ids currently shown
+  let current = null;       // current query track id
+
+  /* ---------- searchable dropdown ---------- */
+  function Combo(root, { id, placeholder, onPick }) {
+    const input = el("input", { id, type: "text", autocomplete: "off", spellcheck: "false",
+      role: "combobox", "aria-expanded": "false", "aria-autocomplete": "list", placeholder });
+    const list = el("ul", { role: "listbox", hidden: "" });
+    list.id = id + "-list";
+    input.setAttribute("aria-controls", list.id);
+    root.append(input, list);
+    const LIMIT = 300;
+    let options = [], filtered = [], active = -1, value = null, label = "";
+
+    const close = () => { list.hidden = true; input.setAttribute("aria-expanded", "false"); active = -1; };
+    const render = () => {
+      list.replaceChildren();
+      filtered.slice(0, LIMIT).forEach(([text, v], i) => {
+        const li = el("li", { role: "option", id: `${id}-opt-${i}`, "aria-selected": String(i === active), text });
+        li.addEventListener("mousedown", (e) => { e.preventDefault(); choose(i); });
+        list.append(li);
+      });
+      if (filtered.length > LIMIT) list.append(el("li", { class: "more", text: `${filtered.length - LIMIT} more: keep typing to narrow` }));
+      if (!filtered.length) list.append(el("li", { class: "more", text: "No matches" }));
+      if (active >= 0) {
+        input.setAttribute("aria-activedescendant", `${id}-opt-${active}`);
+        list.children[active]?.scrollIntoView({ block: "nearest" });
+      } else input.removeAttribute("aria-activedescendant");
+    };
+    const open = (query) => {
+      const q = (query || "").trim().toLowerCase();
+      filtered = q ? options.filter(([t]) => t.toLowerCase().includes(q)) : options;
+      active = filtered.length ? 0 : -1;
+      list.hidden = false; input.setAttribute("aria-expanded", "true");
+      render();
+    };
+    const choose = (i) => {
+      const [text, v] = filtered[i];
+      set(v, text); close(); input.blur(); onPick(v);
+    };
+    const set = (v, text) => { value = v; label = text ?? ""; input.value = label; };
+
+    input.addEventListener("focus", () => { input.select(); open(""); });
+    input.addEventListener("input", () => open(input.value));
+    input.addEventListener("blur", () => { close(); input.value = label; });
+    input.addEventListener("keydown", (e) => {
+      if (list.hidden && (e.key === "ArrowDown" || e.key === "Enter")) { open(""); e.preventDefault(); return; }
+      if (e.key === "ArrowDown") { active = Math.min(active + 1, Math.min(filtered.length, LIMIT) - 1); render(); e.preventDefault(); }
+      else if (e.key === "ArrowUp") { active = Math.max(active - 1, 0); render(); e.preventDefault(); }
+      else if (e.key === "Enter" && active >= 0) { choose(active); e.preventDefault(); }
+      else if (e.key === "Escape") { close(); input.value = label; }
+    });
+    return {
+      setOptions(opts) { options = opts; },
+      set(v) { const o = options.find(([, x]) => x === v); set(o ? v : null, o ? o[0] : ""); },
+      get value() { return value; },
+    };
+  }
+
+  /* ---------- rendering ---------- */
+  const track = (id) => D.tracks[id];
+  const audioEl = (id) => {
+    const a = el("audio", { controls: "", preload: "metadata", src: `audio/${id}.mp3` });
+    return a;
+  };
+  const showMedia = (id, audioBox, specBox, noAudioText) => {
+    const t = track(id);
+    audioBox.replaceChildren(t.audio ? audioEl(id) : el("div", { class: "placeholder", text: noAudioText }));
+    specBox.replaceChildren(t.spec
+      ? el("img", { src: `spectrograms/${id}.jpg`, alt: `Log-mel spectrogram of ${t.title}`, loading: "lazy" })
+      : el("div", { class: "placeholder", text: "No spectrogram for this song in the public version." }));
+    return audioBox.querySelector("audio");
+  };
+
+  function renderOverall() {
+    const { columns, rows } = D.overall;
+    const thead = document.querySelector("#overall thead");
+    const tbody = document.querySelector("#overall tbody");
+    thead.append(el("tr", {}, el("th", { text: "method" }), ...columns.map((c) => el("th", { class: "num", text: c }))));
+    for (const [name, ...vals] of rows)
+      tbody.append(el("tr", {}, el("td", { text: name }), ...vals.map((v) => el("td", { class: "num", text: v.toFixed(3) }))));
+    document.querySelector("#overall summary").textContent =
+      `Across all ${D.queries.length} test songs: mean genre overlap@${D.k} per method (higher is better)`;
+  }
+
+  function renderColumnsEmpty() {
+    const cols = $("columns");
+    cols.replaceChildren(...D.methods.map((m) => el("div", { class: "panel column", id: `col-${m.key}` },
+      el("h3", { text: m.name }))));
+  }
+
+  function genresCell(genres, queryGenres) {
+    const td = el("td");
+    genres.forEach((g, i) => {
+      if (i) td.append(", ");
+      td.append(queryGenres.has(g) ? el("strong", { text: g }) : g);
+    });
+    return td;
+  }
+
+  function showQuery(id) {
+    current = id;
+    const t = track(id);
+    $("query-info").replaceChildren(
+      el("h2", { text: t.label }),
+      el("p", {}, el("strong", { text: "Genres:" }), " " + (t.genres.join(", ") || "none")));
+    showMedia(id, $("query-audio"), $("query-spec"),
+      "Audio not hosted for this song (only the ★ tour's clips are). Try a ★ song.");
+
+    const qi = queryRow.get(id);
+    const queryGenres = new Set(t.genres);
+    shown = {};
+    for (const m of D.methods) {
+      const col = $(`col-${m.key}`);
+      const r = D.results[m.key][qi];
+      if (!r) {
+        col.replaceChildren(el("h3", { text: m.name }), el("p", {}, el("em", { text: `no ${m.name} vector for this song` })));
+        shown[m.key] = [];
+        continue;
+      }
+      shown[m.key] = r.ids;
+      const tbody = el("tbody");
+      r.ids.forEach((rid, i) => {
+        const rt = track(rid);
+        const tr = el("tr", { tabindex: "0", title: rt.audio ? "Play" : "Audio not hosted in the public version" },
+          el("td", { class: "rank" }, String(i + 1), rt.audio ? el("span", { class: "note-icon", text: " ♪" }) : null),
+          el("td", { text: rt.title ?? "" }),
+          el("td", { text: rt.artist ?? "" }),
+          genresCell(rt.genres, queryGenres),
+          el("td", { class: "num", text: r.overlap[i].toFixed(2) }));
+        const go = () => play(m, i, tr);
+        tr.addEventListener("click", go);
+        tr.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } });
+        tbody.append(tr);
+      });
+      col.replaceChildren(
+        el("h3", { text: m.name }),
+        el("p", {}, `genre overlap@${r.ids.length}: `, el("strong", { text: r.mean })),
+        el("div", { style: "overflow-x:auto" }, el("table", {},
+          el("thead", {}, el("tr", {}, el("th", { text: "#" }), el("th", { text: "title" }), el("th", { text: "artist" }),
+            el("th", { text: "genres" }), el("th", { class: "num", text: "overlap" }))),
+          tbody)));
+    }
+    try { history.replaceState(null, "", `#track=${id}`); } catch (e) { /* file:// etc. */ }
+  }
+
+  function play(method, row, tr) {
+    const id = shown[method.key][row];
+    const t = track(id);
+    document.querySelectorAll("tbody tr.playing").forEach((n) => n.classList.remove("playing"));
+    tr.classList.add("playing");
+    const info = $("now-info");
+    info.replaceChildren(el("strong", { text: `Now playing (${method.name} #${row + 1}):` }), " " + t.label);
+    if (t.license) info.append(el("span", { class: "muted", text: ` · ${t.license}` }));
+    const a = showMedia(id, $("now-audio"), $("now-spec"),
+      "Audio not hosted for this song: the public version only includes the ★ tour's clips.");
+    if (a) a.play().catch(() => {});
+  }
+
+  /* ---------- wiring ---------- */
+  async function init() {
+    const res = await fetch("data/demo.json");
+    D = await res.json();
+    D.queries.forEach((t, i) => queryRow.set(t, i));
+    document.querySelectorAll("#clip-count, .clip-count").forEach((n) => (n.textContent = D.tour_clips));
+    renderOverall();
+    renderColumnsEmpty();
+
+    const songLabel = (n) => `Test song: ${n} to choose from (★ = one per top-level genre)`;
+    const songsFor = (g) => {
+      if (!g) return D.song_choices;
+      const keep = new Set(D.genre_songs[g]);
+      return D.song_choices.filter(([, t]) => keep.has(t));
+    };
+    const song = Combo($("song-combo"), { id: "song-input", placeholder: "Search by title, artist or genre",
+      onPick: (t) => showQuery(t) });
+    const genre = Combo($("genre-combo"), { id: "genre-input", placeholder: "All genres",
+      onPick: (g) => {
+        const songs = songsFor(g);
+        song.setOptions(songs); song.set(null);
+        $("song-label").textContent = songLabel(songs.length);
+      } });
+    genre.setOptions(D.genre_choices); genre.set(0);
+    song.setOptions(D.song_choices);
+    $("song-label").textContent = songLabel(D.song_choices.length);
+
+    $("random").addEventListener("click", () => {
+      const songs = songsFor(genre.value);
+      const t = songs[Math.floor(Math.random() * songs.length)][1];
+      song.set(t); showQuery(t);
+    });
+
+    const m = location.hash.match(/track=(\d+)/);
+    if (m && queryRow.has(Number(m[1]))) { song.set(Number(m[1])); showQuery(Number(m[1])); }
+  }
+
+  init().catch((e) => {
+    $("query-info").replaceChildren(el("p", { class: "note", text: `Could not load the demo data (${e.message}).` }));
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,13 @@
+# Versions from uv.lock. Gradio itself comes from sdk_version in README.md.
+# torch is only imported (by data.py), never run, so the small CPU build is enough.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.15.0
+numpy==2.5.4
+pandas==3.1.1
+matplotlib==3.11.2
+librosa==1.0.0
+scikit-learn==1.9.1
+soundfile==0.14.0
+pyyaml==6.0.3
+wandb==0.31.0
+tqdm==4.70.1

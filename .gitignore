@@ -19,3 +19,7 @@ __pycache__/
 
 # Local training outputs
 checkpoints/
+
+# Hugging Face Space build outputs (space/build_space.py); uploaded to the Space, not GitHub
+space/src/
+space/data/
