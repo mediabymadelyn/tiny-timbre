@@ -1,0 +1,255 @@
+% Tiny Timbre — COMP 395 final report
+% Overleaf: pdfLaTeX. IEEE two-column (allowed by the assignment). Upload PNGs into figures/.
+\documentclass[conference]{IEEEtran}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{caption}
+\usepackage{float}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\captionsetup{font=footnotesize,skip=2pt}
+\graphicspath{{figures/}}
+
+\title{Tiny Timbre: Does a Genre-Tree GCN Head Help a From-Scratch Audio CNN?}
+\author{\IEEEauthorblockN{Maddi Smith, Ayesha Dadabhoy, Miranda Samayoa-Cobon}
+\IEEEauthorblockA{COMP 395 Deep Learning}}
+
+\begin{document}
+\maketitle
+\setlength{\parskip}{0.35em}
+
+\section{Introduction}
+As avid Spotify users we were all really excited to work on this project, and felt that it was important for potentially understanding how music genres are labeled on music platforms through different architectures. During the semester we aimed to both create a model from scratch and test whether changing the head of the model would influence training and impact performance with information about related genres. We created a series of experiments to test our model tiny-timbre with a GCN (Graph Convolutional Network) and a Flat head (Linear Layer) and each individually created hypothesis for experiments 0--4. Table~\ref{tab:hyp} records those predictions.
+
+\begin{table}[t]
+\centering\scriptsize
+\caption{Pre-registered predictions.}
+\label{tab:hyp}
+\begin{tabular}{lp{0.55\columnwidth}}
+\toprule
+& Prediction \\
+\midrule
+E0 & Hand-made features vs.\ a CNN. Miranda and Ayesha: the CNN wins by at least 5 points of macro mAP. Maddi: the hand-made features win by at least 5, because a CNN trained from scratch on about 20K clips would struggle. \\
+E1 & Flat head vs.\ GCN head. Miranda and Ayesha: the GCN gains 2--4 points, mostly on rare genres, and top-level genres barely change. Ayesha also predicted the flat head breaks fewer parent--child rules. Maddi: the GCN blurs similar subgenres, does about 6 points worse on rare genres, stays within 1 point on common genres, and breaks fewer parent--child rules. \\
+E2 & ``Often tagged together'' links on top of the genre tree. Maddi: the extra links blur genres even more and lower the score by 2--3 points. \\
+E3 & 1, 2, or 3 GCN layers. Maddi: 1 layer scores best, sibling genres become more alike with each layer, and 3 layers scores about 4 points below 1 layer. \\
+E4 & Recommend the 10 most similar songs and score shared genres. Miranda: GCN beats flat, especially for rare genres; both beat features.csv; everything beats random. Maddi: features.csv $>$ flat $>$ GCN $>$ random. Ayesha: GCN $>$ flat $>$ features.csv $>$ random. \\
+Grads & Maddi: under the GCN, rare genres get bigger updates, borrowed from their relatives, but those updates are less specific to each genre. \\
+Maps & Maddi: vertical stripes for Hip-Hop and Electronic drums, horizontal lines for Classical, messy patterns for Rock. \\
+Audit & 30 confident disagreements. Miranda: about 10 model mistakes, 12 debatable, 8 wrong. Maddi: about 15, 10, and 5. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Related Work}
+\textbf{Music tagging and genre classification:}
+Early genre classifiers fed hand-designed audio statistics, such as MFCCs, to classical models (Tzanetakis \& Cook, 2002), which is the approach our features.csv baseline follows. Deep networks later learned features directly from spectrograms, and our encoder is a small instance of that approach: four convolutional blocks trained from scratch. Our E0 result agrees with this direction, since learned features beat hand-made ones. We use the Free Music Archive dataset (Defferrard et al., 2017), which provides the artist-filtered splits and the precomputed features for our baseline.
+
+\textbf{Graph convolutions and label structure:}
+Kipf and Welling (2017) introduced the graph convolution layer and the symmetric normalisation of the adjacency matrix that we implement from scratch and check against PyTorch Geometric. Our GCN head uses graph convolutions over the genre hierarchy to produce one detector per genre, which is applied to the audio vector. We start from one-hot node features and use the genre tree as the graph. Our flat-versus-GCN comparison asks whether this kind of structure helps genre tagging when the labels already contain every parent genre.
+
+\textbf{Over-smoothing.} Li et al.\ (2018) observed that repeated graph convolution makes node representations increasingly similar. This is the explanation our diagnostics point to: sibling genre detectors became nearly identical under the GCN (cosine 0.81-0.82 versus 0.37-0.39 for the flat head). Our E3 depth experiment tests the same idea directly, though with one seed per depth.
+
+\section{Methods}
+Each song in our dataset is a 30-second clip from the Free Music Archive (FMA). We converted each clip to a log-mel spectrogram with 128 mel bands, using a 22,050 Hz sample rate, a 2,048-sample FFT window and a hop length of 512 samples. This gives 1,292 time frames per clip. We then put each spectrogram on a decibel scale from $-$80 to 0 dB and rescaled it to roughly $-$1 to 1. During training, the model sees a random 10-second crop of each clip. During validation and testing, it sees the full 30 seconds. Each song's target is a multi-hot vector over 97 genres: 15 top-level and 82 fine-grained. We built these vectors from FMA's genres\_all field, added every parent of each listed genre so the labels stay consistent with the hierarchy, and kept only genres with at least 50 training tracks.
+
+Both of our models use the same audio encoder, a convolutional neural network trained from scratch that maps a spectrogram to a 256-dimensional audio vector. It has four convolutional blocks with 32, 64, 128 and 256 channels. Each block applies a 3$\times$3 convolution, batch normalization, a ReLU activation and 2$\times$2 max-pooling, in that order. Global average pooling over frequency and time then reduces the final feature map to a single vector. Because of this pooling step, the encoder accepts inputs of any length, which is what lets us train on 10-second crops and evaluate on full clips. The encoder has 388,800 parameters and is used unchanged under both heads, so any difference in performance comes from how each head turns the audio vector into genre scores. Fig.~\ref{fig:arch} shows this shared encoder and the two heads.
+
+\begin{figure}[t]
+\centering
+\resizebox{\columnwidth}{!}{%
+\begin{tikzpicture}[
+  node distance=0.15cm,
+  box/.style={draw, rounded corners=1pt, align=center, font=\scriptsize, inner sep=1.5pt, text width=1.35cm, minimum height=0.62cm},
+  arr/.style={-{Stealth[length=1.4mm]}, thick}
+]
+  \node[box] (in) {log-mel};
+  \node[box, right=of in] (enc) {4 conv\\blocks};
+  \node[box, right=of enc] (gap) {GAP\\256-d};
+  \node[box, right=of gap] (heads) {flat or\\GCN};
+  \node[box, right=of heads] (out) {97\\logits};
+  \draw[arr] (in) -- (enc);
+  \draw[arr] (enc) -- (gap);
+  \draw[arr] (gap) -- (heads);
+  \draw[arr] (heads) -- (out);
+\end{tikzpicture}}
+\caption{Shared encoder and the two classification heads.}
+\label{fig:arch}
+\end{figure}
+
+Our control, the flat head, is a single linear layer from 256 dimensions to 97 outputs. In effect, it learns an independent detector for each genre. The GCN head instead derives its genre detectors from a graph convolutional network over the genre hierarchy, which we implemented from scratch. Its adjacency matrix $A$ links each genre to its parent in both directions. We added self-loops and applied symmetric normalization, $\hat{A} = \tilde{D}^{(-1/2)}(A + I)\tilde{D}^{(-1/2)}$, where $\tilde{D}$ is the degree matrix of $A + I$. Each layer computes $H^{(l+1)} = \mathrm{ReLU}(\hat{A} H^{(l)} W^{(l)})$, with no ReLU after the final layer. The node features start as one-hot vectors ($H^{0} = I$), so no pretrained genre embeddings are involved. By default, the GCN has two Xavier-initialized layers mapping 97 $\rightarrow$ 512 $\rightarrow$ 256 dimensions, which produces one 256-dimensional detector per genre. A song's score for a genre is the dot product of its audio vector with that genre's detector. Each detector is computed from its neighbours in the graph, so related genres share information in a way the flat head's independent detectors cannot.
+
+We also tested two variations of this graph head. In E2, we added edges between genres that are often tagged together: genres $i$ and $j$ are connected whenever $P(j \mid i) \geq 0.4$ on the training split, and these edges are made symmetric. In E3, we changed the GCN's depth to one or three layers instead of the default two.
+
+Every model was trained end to end with binary cross-entropy over all 97 genres, using PyTorch's BCEWithLogitsLoss, which applies the sigmoid internally. We used the Adam optimizer with a learning rate of 0.001, a batch size of 32 and 20 epochs on a Colab T4 GPU. After each epoch, we computed macro mAP on the validation split and kept the best epoch's weights for testing, which works as a form of early stopping. For E1, we ran each configuration with seeds 0, 1 and 2. Across all experiments, we kept the data split, number of epochs, optimizer and cropping procedure the same, so each experiment changes only its own variable. All runs were logged to Weights \& Biases.
+
+To compare the deep models against a classical approach, we also trained a one-vs-rest logistic regression baseline on FMA's features.csv, which provides 518 hand-designed audio statistics per track. We standardized the features and chose the regularization strength ($C = 0.003$) on the validation split.
+
+We evaluated all models on FMA's artist-filtered test split (2,573 tracks). Our main metric is macro mAP, which we report overall and separately for top-level, fine-grained, rare (fewer than 200 training tracks) and common genres. We also report micro-F1 and a hierarchy-violation rate: how often a model predicts a subgenre without also predicting its parent. For E4, we used each test song's 256-dimensional audio vector as an embedding for recommendation. We retrieved its nearest neighbours by cosine similarity among the training and validation songs and scored the results by genre overlap@10.
+
+\textbf{Contributions.} Maddi built the spectrogram cache, the CNN encoder and the training pipeline. Miranda prepared the dataset, crops and labels, built the genre graph and implemented the E4 recommendation evaluation. Ayesha implemented the flat and GCN heads and the logistic regression baseline.
+
+\section{Results}
+\textbf{Main comparison.} Table~\ref{tab:main} reports test macro mAP for every run, overall and for four genre groups: top-level, fine-grained, rare and common. The flat CNN scored highest (0.207), ahead of every GCN variant and the logistic regression baseline (0.164). Switching to the GCN head lowered macro mAP by 2.0 points. The largest losses were on rare genres ($-$2.5 points) and fine-grained genres ($-$2.4 points). Adding co-occurrence edges (E2) changed macro mAP by at most 0.3 points. The best GCN had a single layer and still trailed the flat head by 1.1 points.
+
+\begin{table}[t]
+\centering
+\caption{Test macro mAP by genre group. Rare = fewer than 200 training tracks. E1 is the mean over seeds 0--2; E2 and E3 use one seed.}
+\label{tab:main}
+\resizebox{\columnwidth}{!}{%
+\scriptsize
+\begin{tabular}{lccccc}
+\toprule
+& all & top & fine & rare & common \\
+\midrule
+LogReg & 0.164 & 0.436 & 0.113 & 0.074 & 0.260 \\
+Flat (E1) & 0.207 & 0.477 & 0.156 & 0.112 & 0.307 \\
+GCN 2-layer & 0.187 & 0.481 & 0.132 & 0.087 & 0.294 \\
+GCN 1-layer & 0.196 & 0.474 & 0.144 & 0.098 & 0.300 \\
+GCN 3-layer & 0.188 & 0.479 & 0.134 & 0.082 & 0.302 \\
+GCN + co-oc & 0.185 & 0.469 & 0.132 & 0.081 & 0.296 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\textbf{Over-smoothing.} Fig.~\ref{fig:smooth} links this drop in performance to over-smoothing. Each point is one run, placed by its test macro mAP and by how similar its sibling-genre detectors are (mean cosine similarity). The flat runs sit in the upper left: they score higher and their sibling detectors are dissimilar. Every GCN variant falls lower and further right.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{oversmoothing.png}
+\caption{Test macro mAP versus sibling-detector cosine similarity for each run.}
+\label{fig:smooth}
+\end{figure}
+
+\textbf{Per-genre differences.} Fig.~\ref{fig:genre} breaks the comparison down by genre. For most genres the GCN's AP is lower than the flat head's. The largest losses, down to $-$29 points, fall mostly on rare genres. Fig.~\ref{fig:top} shows the same difference for the 15 top-level genres. The GCN helped Classical the most ($+$9.2 AP), followed by Blues and Spoken. It hurt International, Country and Pop the most. Blues and Spoken have only 8 and 12 test songs, so read their gains with caution.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth,height=1.7in,keepaspectratio]{ap_difference_vs_training_tracks.png}
+\caption{Per-genre AP difference (GCN $-$ flat) versus number of training tracks. Points below zero are genres where the GCN performed worse.}
+\label{fig:genre}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth,height=1.7in,keepaspectratio]{ap_difference_top_level.png}
+\caption{AP difference (GCN $-$ flat) for each top-level genre.}
+\label{fig:top}
+\end{figure}
+
+\textbf{Recommendation (E4).} Table~\ref{tab:e4} compares the song vectors as recommenders. Ranked by genre overlap@10, the flat head's vectors did best (0.307), followed by the GCN's (0.301), features.csv (0.230) and random neighbours (0.067).
+
+\begin{table}[t]
+\centering\scriptsize
+\caption{Genre overlap@10 for cosine nearest-neighbour recommendations from each representation.}
+\label{tab:e4}
+\begin{tabular}{lccc}
+\toprule
+& all & rare & fine \\
+\midrule
+Flat head & 0.307 & 0.180 & 0.287 \\
+GCN head & 0.301 & 0.170 & 0.280 \\
+features.csv & 0.230 & 0.132 & 0.220 \\
+random & 0.067 & 0.039 & 0.072 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Training curves.} Fig.~\ref{fig:val} shows validation macro mAP after each epoch. The flat model leads for almost all of training and is still improving at epoch 20, which suggests longer training could raise its score further.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth,height=1.55in,keepaspectratio]{val_map.png}
+\caption{Validation macro mAP per epoch for the flat and GCN heads.}
+\label{fig:val}
+\end{figure}
+
+\textbf{Exploratory interpretability.} Figs.~\ref{fig:occ} and~\ref{fig:probe} show exploratory analyses run on a single seed. Fig.~\ref{fig:occ} uses occlusion to show which frequency bands the model's predictions depend on: mid and high frequency bands matter most. Fig.~\ref{fig:probe} shows the linear probe. The CNN's song vector predicts timbre features well ($R^2$ 0.56--0.70) and harmony features poorly ($R^2$ 0.15--0.48).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth,height=1.55in,keepaspectratio]{occlusion_frequency.png}
+\caption{Drop in prediction score when each frequency band is occluded. Mid and high bands matter most.}
+\label{fig:occ}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth,height=1.55in,keepaspectratio]{probe_r2.png}
+\caption{Linear-probe $R^2$ for timbre and harmony features predicted from the song vector.}
+\label{fig:probe}
+\end{figure}
+
+\section{Discussion}
+Our clearest result is that learned features beat hand-designed ones. A CNN trained from scratch on log-mel spectrograms reached 0.207 macro mAP, compared with 0.164 for logistic regression on FMA's hand-designed features. The CNN was ahead on every metric we measured, including rare genres, where it scored 0.112 against the baseline's 0.074. Its song vectors also worked better for recommendation. Their nearest neighbours reached a genre overlap@10 of 0.307, compared with 0.230 for vectors built from features.csv and 0.067 for random neighbours. The linear probe suggests one reason for this advantage. The CNN's song vector keeps timbre well ($R^2$ 0.56--0.70) but harmony poorly ($R^2$ 0.15--0.48), and timbre is what separates most genres.
+
+Adding the genre hierarchy, by contrast, did not help. Replacing the flat head with a GCN head lowered macro mAP by 2.0 points, and every flat seed beat every GCN seed. The losses were largest on rare genres ($-$2.5 points) and fine-grained genres ($-$2.4 points), which are exactly the groups the hierarchy was supposed to help. Neither variation fixed this. Adding co-occurrence edges (E2) changed macro mAP by at most 0.3 points. Adding layers (E3) made results worse: the one-layer GCN was the strongest graph model, but it still trailed the flat head by 1.1 points. The GCN did improve a few genres, most clearly Classical, which gained 9.2 AP points, but these gains were exceptions.
+
+Our diagnostics point to over-smoothing as the main cause. The GCN made sibling genres' detectors nearly identical, with cosine similarities of 0.81--0.82 compared with 0.37--0.39 for the flat head, so the model had little room to tell subgenres apart. The gradient diagnostic shows the same effect during training: sibling genres received almost the same updates (cosine 0.94--0.95, versus 0.64--0.78 for the flat head). As a result, rare genres were pulled toward their relatives instead of learning their own sound. The depth results in E3 fit this explanation too. Each added layer averages over a wider neighbourhood, and performance dropped as layers were added. On top of that, the hierarchy had little left to fix. Our labels already include every parent genre, so the flat model learned the tree on its own, and both heads violated the hierarchy in under 1\% of predictions. This is also consistent with E2 changing nothing: co-occurrence edges could not blur detectors that were already this similar.
+
+These conclusions have several limitations. The first is statistical confidence. E2 and E3 used a single seed each, and E2's differences are smaller than the seed-to-seed spread in E1, so we cannot separate them from noise. Twenty epochs may also have been too few, since the flat model's validation mAP was still rising when training ended. Some genres have very few test songs (8 for Blues, 12 for Spoken, 18 for Country), which makes their individual AP values noisy. The labels themselves are imperfect as well. Artists tag their own genres on FMA, and in our audit of 30 confident disagreements between the model and the labels, 12 looked like wrong tags. Twenty of those 30 came from just two artists.
+
+Other limitations concern the scope of our analyses. Genre overlap is only a stand-in for recommendation quality. It tells us whether recommended songs share genres, not whether listeners would enjoy them. The probe and occlusion analyses were exploratory and run on a single seed, and the gradient diagnostic used only 199 clips. Finally, we tested one small encoder (389K parameters) on one dataset (FMA-medium), so our findings may not hold for larger models or other music collections.
+
+These results suggest several next steps. The most direct way is to curb over-smoothing. The model could keep each genre's own detector and add the GCN's output as a correction, through a residual connection or a learned mixing weight, or it could simply propagate less. More seeds for E2 and E3, plus longer training with a learning-rate schedule, would show whether the current differences are real. Class imbalance could be handled directly for rare genres, for example with a positive-class weight or focal loss. The audio representation could be strengthened with data augmentation such as SpecAugment, or replaced with a pretrained audio encoder. Artist tags that look wrong could be cleaned or down-weighted. Finally, testing recommendations with real listeners would measure what genre overlap can only approximate.
+
+\section{Conclusion}
+In this project, we built a CNN from scratch that tags songs by genre from their spectrograms. We then tested whether giving it the genre hierarchy through a graph convolutional head would improve its predictions. The first part had a clear answer: our CNN beat logistic regression on FMA's hand-designed features by 4.3 points of macro mAP (0.207 vs.\ 0.164). It led on every metric, including rare genres, and its song vectors made better recommendations. The second part did not go the way most of us expected. The GCN head lowered macro mAP by 2.0 points. Its largest losses were on the rare and fine-grained genres it was meant to help, and neither co-occurrence edges nor a different number of layers closed the gap. Our diagnostics point to over-smoothing as the cause. The graph made sibling genres' detectors, and their training updates, nearly identical, which erased the differences the model needed to tell subgenres apart. Our labels already included every parent genre, so the flat head learned the hierarchy on its own, and the GCN had little to add.
+
+Our hypotheses had mixed results. Miranda and Ayesha predicted the CNN would beat the hand-made features by at least 5 points. It won, but by 4.3. Maddi predicted the hand-made features would win, which was wrong. Miranda and Ayesha's predictions that the GCN would gain 2--4 points on rare genres had the direction wrong. Maddi's prediction that the GCN would blur similar subgenres held, although the rare-genre loss ($-$2.5 points) was smaller than the 6 points she expected. Both heads broke parent--child rules in under 1\% of predictions, so neither head clearly broke fewer, and the predictions about hierarchy violations went unconfirmed either way. In E3, the prediction that one layer would score best was correct. In E2, co-occurrence edges did not lower scores by 2--3 points as Maddi predicted; they barely changed anything. Nobody predicted the E4 ranking: the flat head's vectors beat the GCN's, which beat features.csv, which beat random. Finally, the metadata audit found more wrong tags (12 of 30) than either Miranda (8) or Maddi (5) predicted. This is a reminder that the labels we train and evaluate on are noisy themselves.
+
+The broader lesson is that adding prior knowledge helps a model only when the model is missing that knowledge, and only if the method for adding it keeps the distinctions that matter. For genre tagging on FMA, the labels already encoded the hierarchy, and graph propagation averaged away the differences between related genres. The natural next test is a GCN that adds graph information as a correction to each genre's own detector instead of replacing it. That would show whether the genre tree can help at all.
+
+\appendix
+\section{Additional results}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\columnwidth,height=1.15in,keepaspectratio]{feature_maps_block2.png}
+\caption{Feature maps from convolutional block 2.}
+\label{fig:maps}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\columnwidth,height=1.15in,keepaspectratio]{occlusion_time.png}
+\caption{Occlusion over time.}
+\label{fig:occtime}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\columnwidth,height=1.15in,keepaspectratio]{train_loss.png}
+\caption{Training loss per epoch.}
+\label{fig:loss}
+\end{figure}
+
+\begin{table}[H]
+\centering\scriptsize
+\caption{Cosine similarity of gradient updates between sibling genres, measured on 199 clips.}
+\label{tab:grads}
+\begin{tabular}{lc}
+\toprule
+Head & Sibling-update cosine \\
+\midrule
+GCN & 0.94--0.95 \\
+Flat & 0.64--0.78 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{thebibliography}{9}
+\bibitem{tzanetakis2002}
+Tzanetakis, G., \& Cook, P. (2002). Musical genre classification of audio signals. \emph{IEEE Transactions on Speech and Audio Processing}, 10(5), 293-302.
+
+\bibitem{defferrard2017}
+Defferrard, M., Benzi, K., Vandergheynst, P., \& Bresson, X. (2017). FMA: A dataset for music analysis. \emph{Proceedings of the 18th International Society for Music Information Retrieval Conference (ISMIR)}.
+
+\bibitem{kipf2017}
+Kipf, T. N., \& Welling, M. (2017). Semi-supervised classification with graph convolutional networks. \emph{International Conference on Learning Representations (ICLR)}.
+
+\bibitem{li2018}
+Li, Q., Han, Z., \& Wu, X.-M. (2018). Deeper insights into graph convolutional networks for semi-supervised learning. \emph{Proceedings of the AAAI Conference on Artificial Intelligence}.
+\end{thebibliography}
+
+\end{document}
