@@ -176,8 +176,10 @@ the graded method; see AI usage below.
 |---|---|---|
 | `src/tiny_timbre/demo.py`, `tests/test_demo.py` (recommendation demo) | Claude Code | written entirely by the AI at Maddi's request; uses Miranda's `recommend.py` for the search and score |
 | `src/tiny_timbre/probe.py`, `occlusion.py`, their tests, `notebooks/occlusion_colab.ipynb` (interpretability checks suggested in class) | Claude Code | suggested in class; the AI proposed the method details, wrote the code and drafted the README summary at Maddi's request |
+| `src/tiny_timbre/gcn.py`, `tests/test_gcn.py` (FlatHead, from-scratch GCN layer and GCNHead) | Cursor (Grok) | helped write the bodies of Maddi's stubs at Ayesha's request; tests check PyG `GCNConv` and `gradcheck` |
+| `src/tiny_timbre/baseline.py`, `tests/test_baseline.py`, `configs/e0_baseline.yaml` (E0 logistic regression on `features.csv`) | Cursor (Grok) | helped write at Ayesha's request; train-only scaler, `C` picked on validation |
 
-_TODO: the rest of the AI usage log (every member)._
+_TODO: Miranda. Full notes are in `AI_LOG.md`._
 
 ## Repository layout
 
@@ -191,11 +193,11 @@ tiny-timbre/
 ├── configs/              # default.yaml (data_dir) + one YAML per experiment
 ├── src/tiny_timbre/
 │   ├── data.py           # tracks.csv loading, log-mel caching [Maddi]; Dataset + crops  [Miranda]
-│   ├── baseline.py       # one-vs-rest logistic regression on features.csv               [Ayesha]
+│   ├── baseline.py       # one-vs-rest logistic regression on features.csv         [Ayesha, with AI]
 │   ├── encoder.py        # CNN: spectrogram -> 256-d audio vector                        [Maddi]
 │   ├── labels.py         # label matrix Y from genres_all, ancestor check, genre filter  [Miranda]
 │   ├── graph.py          # adjacency A from genres.csv, co-occurrence, normalized Â      [Miranda]
-│   ├── gcn.py            # from-scratch GCN layer + GCN head; flat head                  [Ayesha]
+│   ├── gcn.py            # from-scratch GCN layer + GCN head; flat head            [Ayesha, with AI]
 │   ├── model.py          # encoder + head wired together                                 [Maddi]
 │   ├── train.py          # training loop, W&B logging, best epoch, test scoring          [Maddi]
 │   ├── evaluate.py       # macro mAP, per-level mAP, hierarchy violations, audit list    [Miranda]
@@ -206,7 +208,7 @@ tiny-timbre/
 │   └── demo.py           # web page for trying the recommendations by ear      [Claude Code, AI]
 ├── tests/
 │   ├── test_data.py      # log-mel shapes, padding, resume, failed clips                 [Maddi]
-│   ├── test_gcn.py       # matches PyG GCNConv, gradcheck                                [Ayesha]
+│   ├── test_gcn.py       # matches PyG GCNConv, gradcheck                          [Ayesha, with AI]
 │   ├── test_graph.py     # Â symmetric, eigenvalues in [-1, 1], every genre has a parent  [Miranda]
 │   ├── test_labels.py    # parents included, no tags in the inputs                       [Miranda]
 │   ├── test_encoder.py   # output shape, parameter count ≈ 0.39M                         [Maddi]
