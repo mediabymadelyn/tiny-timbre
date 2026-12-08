@@ -1,10 +1,11 @@
 # AI usage log
 
 Short version of how AI was used on tiny-timbre. Prompts are quoted briefly, as typed (trimmed, typos
-kept); full Claude Code transcripts are kept locally by each member and are available on request.
+kept); full transcripts are kept locally by each member and are available on request.
 The README's "AI usage" table summarizes the code files written by AI.
 
-**Tool:** Claude Code (Anthropic), in VS Code. **Dates:** Nov 4 – Dec 3, 2026.
+**Tools:** named in each section. Maddi used Claude Code (Anthropic), in VS Code, Nov 4 – Dec 3, 2026.
+Ayesha used Cursor (Grok), Nov 12 – Nov 17, 2026.
 
 ---
 
@@ -56,4 +57,16 @@ _TODO_
 
 ## Ayesha
 
-_TODO_
+**Tool:** Cursor (Grok). **Dates:** Nov 12 – Nov 17, 2026.
+
+Maddi had left short stubs for `gcn.py`, `baseline.py`, and `tests/test_gcn.py`. Cursor helped me write the
+bodies. The prompt column is a paraphrase of the task, not the raw chat text.
+
+| Date | What | Prompt (short) |
+|---|---|---|
+| Nov 12 | **FlatHead** in `gcn.py`: `Linear(256 → 97)` logits, no sigmoid, plus the first tests. Pushed before the GCN so training could start | Add a flat multi-label head that maps the encoder's 256-d vector to 97 logits, and land that before the GCN |
+| Nov 12–13 | **GCN layer and GCNHead** (`gcn.py`, `tests/test_gcn.py`): from-scratch graph conv, two layers `97 → 512 → 256`, scores `z = H x`. Tests match PyG `GCNConv` and pass `gradcheck` | Add a from-scratch GCN over the genre graph, same input and 97-logit output as the flat head, and test it against PyG |
+| Nov 13–17 | **E0 logistic regression** (`baseline.py`, `tests/test_baseline.py`, `configs/e0_baseline.yaml`): 518 `features.csv` stats, scaler and `C` fit on train/val only; the E0 score recorded after the run | Add the E0 control: one-vs-rest logistic regression on `features.csv`, fit only on the training split, choose `C` on validation, and record the score |
+| Nov 13 | **E0, E1, and E4 predictions** in `HYPOTHESES.md`, committed before those runs | Write my E0, E1, and E4 predictions into `HYPOTHESES.md` from the design doc, and commit them before the experiments run |
+
+Separately, Cursor helped me with explanations of the math, the code, and the results.
